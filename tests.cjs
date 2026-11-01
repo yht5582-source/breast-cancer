@@ -63,4 +63,73 @@ t('tdm1 LVEF 44 fails', () => assert.equal(td({ lvef: 44 }).status, 'no'));
 t('tdm1 LVEF 45 ok', () => assert.equal(td({ lvef: 45 }).status, 'ok'));
 t('tdm1 HF fails', () => assert.equal(td({ hf: true }).status, 'no'));
 
+// mind map: leaves restate rules on this page
+const mapSrc = html.slice(html.indexOf('/*MAP-START*/'), html.indexOf('/*MAP-END*/'));
+const MAP = new Function(mapSrc + '\nreturn BC_MAP;')();
+const leaf = (side, title, k, n) => { const b = MAP[side].find(x => x.t === title); assert.ok(b, title); const l = b.l.find(x => x.k === k && (!n || x.n === n)); assert.ok(l, k); return l.x; };
+const planText = (setting, subtype, risk, special = 'none') => { const p = BC.plan({ setting, subtype, risk, special }); return p.intl.concat(p.tw).join('\n'); };
+t('map shape', () => {
+  assert.equal(MAP.dx.length, 5); assert.equal(MAP.tx.length, 8);
+  [...MAP.dx, ...MAP.tx].forEach(b => { assert.ok(b.t && b.s, b.t); assert.ok(b.l.length >= 2, b.t); b.l.forEach(x => { assert.ok(x.k && x.x, b.t); assert.ok(x.n === undefined || x.n === 'i' || x.n === 't', x.k); }); });
+});
+t('map has tab, panel and targets', () => ['data-tab="map"', 'id="map"', 'id="mmWrap"', 'id="mmDx"', 'id="mmTx"', 'id="mmCenter"', 'id="mmLinks"', 'id="mmOpen"', 'id="mmClose"'].forEach(s => assert.equal(html.split(s).length, 2, s)));
+t('map cites only verified clauses', () => {
+  const verified = html.match(/本頁核對條號：([^<]*)/)[1];
+  const codes = JSON.stringify(MAP).match(/9\.\d+(\.\d+)?/g);
+  assert.ok(codes.length > 10);
+  codes.forEach(c => assert.ok(new RegExp(c.replace('.', '\\.') + '(、|$)').test(verified), c));
+});
+t('map subtype definitions match classify', () => {
+  assert.ok(leaf('dx', '分子亞型', 'HER2+').includes('IHC 3+ 或 2+/ISH 陽性'));
+  assert.equal(BC.classify({ er: 0, pr: 0, ihc: 2, ish: 'pos' }).key, 'her2');
+  assert.ok(leaf('dx', '分子亞型', 'HR+/HER2−').includes('≥1%'));
+  assert.equal(BC.classify({ er: 1, pr: 0, ihc: 0 }).key, 'hr');
+  assert.ok(leaf('dx', '分子亞型', 'TNBC').includes('<1%'));
+  assert.equal(BC.classify({ er: 0.5, pr: 0.5, ihc: 0 }).key, 'tnbc');
+  assert.ok(leaf('dx', '分子亞型', 'ER-low').includes('1–10%'));
+  assert.ok(BC.classify({ er: 10, pr: 0, ihc: 0 }).erLow);
+  assert.ok(leaf('dx', '分子亞型', 'HER2-low').includes('2+/ISH−'));
+  assert.ok(BC.classify({ er: 0, pr: 0, ihc: 2, ish: 'neg' }).her2low);
+  assert.ok(leaf('dx', '分子亞型', '門檻差異', 't').includes('>30%'));
+  assert.ok(!BC.classify({ er: 30, pr: 30, ihc: 0 }).nhi30);
+  assert.ok(leaf('dx', '病理報告', 'IHC 2+').includes('ISH'));
+  assert.ok(BC.classify({ er: 50, pr: 0, ihc: 2, ish: 'unknown' }).pending);
+});
+t('map 9.107 matches abema()', () => {
+  const x = leaf('tx', '早期 HR+/HER2−', '9.107 Abemaciclib', 't');
+  ['ER 或 PR >30%', 'pALN ≥4', 'pALN 1–3', '≥5 cm', 'Grade 3', '≤12 週', '16 個月'].forEach(s => assert.ok(x.includes(s), s));
+  assert.equal(ab({ er: 30, pr: 30 }).status, 'no'); assert.equal(ab({ paln: 4 }).status, 'ok'); assert.equal(ab({ paln: 1, size: 5 }).status, 'ok'); assert.equal(ab({ paln: 1, grade: '3' }).status, 'ok');
+  assert.equal(ab({ etWeeks: 12 }).status, 'ok'); assert.equal(ab({ months: 16 }).status, 'ok');
+});
+t('map 9.87 matches tdm1()', () => {
+  const x = leaf('tx', '早期 HER2+', '9.87 T-DM1', 't');
+  ['≥6 療程化療', '≥3 taxane', '≥3 療程 trastuzumab', 'N0 + ER− + 腫瘤 >2 cm', '12 週', 'LVEF ≥45%'].forEach(s => assert.ok(x.includes(s), s));
+  assert.equal(td({ chemo: 6, taxane: 3, trast: 3, weeks: 12, lvef: 45 }).status, 'ok');
+});
+t('map treatment leaves match plan()', () => {
+  const has = (leafText, phrase, plan) => { assert.ok(leafText.includes(phrase), 'leaf: ' + phrase); assert.ok(plan.includes(phrase), 'plan: ' + phrase); };
+  has(leaf('tx', '早期 TNBC', '9.69(7)', 't'), 'cT1c N1–2 或 T2–4 N0–2', planText('early', 'tnbc', 'high'));
+  has(leaf('tx', '早期 TNBC', '共同條件', 't'), 'Cr <1.5 且 eGFR >60', planText('early', 'tnbc', 'high'));
+  assert.ok(planText('early', 'tnbc', 'pcr').includes('pCR 者術後部分不給付')); assert.ok(leaf('tx', '早期 TNBC', '與國際不同', 't').includes('pCR 者術後 pembrolizumab 不給付'));
+  has(leaf('tx', '早期 TNBC', '高風險', 'i'), '不論 pCR', planText('early', 'tnbc', 'high'));
+  has(leaf('tx', '早期 HER2+', 'cT1a–b N0', 'i'), 'weekly paclitaxel ×12', planText('early', 'her2', 'low'));
+  has(leaf('tx', '早期 HER2+', '術後', 'i'), 'T-DM1 14 療程', planText('early', 'her2', 'residual'));
+  has(leaf('tx', '轉移 HR+/HER2−', '9.72 CDK4/6', 't'), '終生合計 24 個月', planText('meta', 'hr', 'first'));
+  has(leaf('tx', '轉移 HR+/HER2−', '內分泌抗性', 'i'), '12 個月內復發', planText('meta', 'hr', 'first'));
+  has(leaf('tx', '轉移 HR+/HER2−', '9.129／9.135', 't'), 'CDK4/6 後惡化', planText('meta', 'hr', 'post'));
+  has(leaf('tx', '轉移 HER2+', '擇一', 't'), 'T-DXd、T-DM1、lapatinib 僅能擇一', planText('meta', 'her2', 'post'));
+  assert.ok(leaf('tx', '轉移 HER2+', '9.115-1／9.87-2', 't').includes('T-DM1 ≤13 療程')); assert.ok(planText('meta', 'her2', 'post').includes('上限 13 療程'));
+  has(leaf('tx', '轉移 TNBC', '第一線', 'i'), 'CPS ≥10', planText('meta', 'tnbc', 'first'));
+  has(leaf('tx', '轉移 TNBC', '9.106-1', 't'), '≥2 次全身治療無效', planText('meta', 'tnbc', 'post'));
+  has(leaf('tx', '轉移 TNBC', '9.115-2', 't'), 'ER、PR 皆陰性', planText('meta', 'tnbc', 'post'));
+  has(leaf('tx', '特殊狀況', 'CKD／透析', 't'), 'Cr <1.5 且 eGFR >60', planText('early', 'tnbc', 'high', 'ckd'));
+  has(leaf('tx', '特殊狀況', 'CKD／透析', 'i'), 'CrCl <30 禁用', planText('meta', 'tnbc', 'first', 'ckd'));
+});
+t('map not-listed leaves stay not listed', () => {
+  assert.ok(leaf('tx', '轉移 TNBC', '未列', 't').includes('pembrolizumab')); assert.ok(planText('meta', 'tnbc', 'first').includes('不在 9.69'));
+  assert.ok(leaf('tx', '轉移 HER2+', '未列', 't').includes('T-DXd 第一線')); assert.ok(planText('meta', 'her2', 'first').includes('T-DXd 第一線未列'));
+  assert.ok(leaf('tx', '早期 HR+/HER2−', '未列', 't').includes('olaparib')); assert.ok(planText('early', 'hr', 'high').includes('早期術後輔助未列'));
+  assert.ok(leaf('tx', '早期 HER2+', '未列', 't').includes('Neratinib')); assert.ok(planText('early', 'her2', 'residual').includes('Neratinib 第九節未列'));
+});
+
 console.log(`ok — ${n} tests passed`);
